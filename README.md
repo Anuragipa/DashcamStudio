@@ -1,10 +1,12 @@
-# Dashcam Studio 1.2 — portable Windows viewer
+# Dashcam Studio 1.2 for VUEROID dashcams
 
-Play dashcam footage, follow your route and speed offline, and export MP4 clips.
+**Supported brand: VUEROID only.** GPS and speed were verified with VUEROID S1-4K front and rear recordings, opened separately. Other VUEROID models and firmware versions are unverified.
+
+Play VUEROID footage, follow your route and speed offline, and export MP4 clips.
 
 ## Windows download
 
-Look for **DashcamStudio-v1.2-Windows-portable.zip** under [Releases](https://github.com/Anuragipa/DashcamStudio/releases). GitHub’s automatic source archives contain the development files only.
+[Download Dashcam Studio 1.2 for VUEROID (Windows ZIP)](https://github.com/Anuragipa/DashcamStudio/releases/download/v1.2/DashcamStudio-v1.2-Windows-portable.zip). GitHub’s automatic source archives contain the development files only.
 
 Extract the portable ZIP, then double-click **DashcamStudio.exe** on Windows 10/11, 64-bit. No Python installation or separate FFmpeg installation is needed. The first start extracts bundled components into the Windows temporary folder and can take a few seconds. This build is unsigned.
 
