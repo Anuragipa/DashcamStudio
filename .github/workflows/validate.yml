@@ -1,0 +1,32 @@
+name: Validate Dashcam Studio 1.3
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/validate.yml', 'source/**']
+permissions:
+  contents: read
+concurrency: validate-windows
+jobs:
+  release:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.5'
+      - name: Test and build portable viewer
+        shell: pwsh
+        run: ./source/build.ps1
+      - name: Package executable, documentation and source
+        shell: pwsh
+        run: |
+          git archive --format=zip --output=source.zip HEAD source licenses README.md
+          Expand-Archive source.zip package
+          Copy-Item source/dist/DashcamStudio.exe package/
+          Compress-Archive package/* DashcamStudio-v1.3-Windows-portable.zip
+          $hash = (Get-FileHash DashcamStudio-v1.3-Windows-portable.zip).Hash
+          "$hash  DashcamStudio-v1.3-Windows-portable.zip" | Set-Content SHA256SUMS.txt -Encoding ascii
