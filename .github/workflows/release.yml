@@ -1,0 +1,38 @@
+name: Publish Dashcam Studio 1.2
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/release.yml']
+permissions:
+  contents: write
+concurrency: dashcam-v1-2
+jobs:
+  release:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.5'
+      - name: Test and build portable viewer
+        shell: pwsh
+        run: ./source/build.ps1
+      - name: Package executable, documentation and source
+        shell: pwsh
+        run: |
+          git archive --format=zip --output=source.zip HEAD source licenses README.md
+          Expand-Archive source.zip package
+          Copy-Item source/dist/DashcamStudio.exe package/
+          Compress-Archive package/* DashcamStudio-v1.2-Windows-portable.zip
+          $hash = (Get-FileHash DashcamStudio-v1.2-Windows-portable.zip).Hash
+          "$hash  DashcamStudio-v1.2-Windows-portable.zip" | Set-Content SHA256SUMS.txt -Encoding ascii
+      - name: Publish Windows download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          gh release create v1.2 DashcamStudio-v1.2-Windows-portable.zip SHA256SUMS.txt --target "$env:GITHUB_SHA" --title "Dashcam Studio 1.2 for Windows" --notes "Download DashcamStudio-v1.2-Windows-portable.zip below. Extract all files and open DashcamStudio.exe on 64-bit Windows 10 or 11. This unsigned build supports offline playback, GPS and speed for supported recordings, and MP4 trimming. Version 1.2 improves front-camera GPS detection on tested VUEROID S1 footage."
