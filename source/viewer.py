@@ -13,7 +13,9 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
     QPushButton, QLabel, QSlider, QFileDialog, QMessageBox, QDoubleSpinBox, QComboBox,
     QSplitter, QPlainTextEdit, QDialog)
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
-from PySide6.QtMultimediaWidgets import QVideoWidget
+from dashboard import Camera, Streets, SpeedGraph, recordings
+from PySide6.QtWidgets import QCheckBox, QListWidget
+from PySide6.QtCore import QTimer
 from telemetry import scan_nmea, read_csv, lookup, write_csv
 from vueroid import read_vueroid
 
@@ -112,7 +114,7 @@ class RouteMap(QWidget):
 class Viewer(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('Dashcam Studio 1.2 • VUEROID S1 4K')
+        self.setWindowTitle('Dashcam Studio 1.3 • VUEROID S1 4K')
         self.resize(1250, 800)
         self.path, self.points, self.workers, self.report = None, [], [], ''
         self.telemetry_source = 'No telemetry loaded'
@@ -129,21 +131,68 @@ class Viewer(QMainWindow):
         self.button(top, 'Export GPS CSV', self.save_csv)
         self.name = QLabel('Open an MP4 to begin'); top.addWidget(self.name, 1)
         split = QSplitter(); layout.addWidget(split, 1)
-        self.video = QVideoWidget(); split.addWidget(self.video)
+        self.queue = []
+        self.index = -1
+        self.library = QListWidget()
+        self.library.hide()
+        self.library.itemActivated.connect(lambda item: self.select_clip(self.library.row(item)))
+        split.addWidget(self.library)
+        cameras = QSplitter(Qt.Vertical)
+        split.addWidget(cameras)
+        self.video = Camera()
+        self.back = Camera()
+        cameras.addWidget(self.video)
+        cameras.addWidget(self.back)
+        self.back.hide()
+        self.rear = QMediaPlayer(self)
+        self.rear.setVideoOutput(self.back.item)
+        self.rear.errorOccurred.connect(lambda *_: self.statusBar().showMessage('Rear camera: ' + self.rear.errorString()))
+        self.scan_button = self.button(top, 'Scan SD / folder', self.scan)
+        self.continuous = QCheckBox('Auto-next')
+        self.continuous.setChecked(True)
+        top.addWidget(self.continuous)
+        tools = QHBoxLayout()
+        layout.addLayout(tools)
+        self.button(tools, 'Previous', lambda: self.select_clip(self.index - 1))
+        self.button(tools, 'Next', lambda: self.select_clip(self.index + 1))
+        tools.addWidget(QLabel('Scroll to zoom  •  Drag to pan  •  Double-click to reset'), 1)
+        self.button(tools, 'Snapshot', self.video.snapshot)
+        self.rear_shot = self.button(tools, 'Rear snapshot', self.back.snapshot)
+        self.rear_shot.hide()
         side = QWidget(); right = QVBoxLayout(side); split.addWidget(side)
         self.speed = QLabel('— km/h'); self.speed.setStyleSheet('font-size: 38px; color: #ffbf5a;')
         right.addWidget(self.speed)
         self.location = QLabel('GPS unavailable'); right.addWidget(self.location)
         self.map = RouteMap(); right.addWidget(self.map, 1)
+        self.streets = Streets(self.map)
+        right.addWidget(self.streets, 1)
+        self.streets.hide()
+        credit = QLabel('<a style="color:#7ddaff" href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>')
+        credit.setOpenExternalLinks(True)
+        credit.hide()
+        right.addWidget(credit)
+        self.online = QCheckBox('Street map • sends map area to OSM')
+        right.addWidget(self.online)
+        self.online.toggled.connect(self.streets.setVisible)
+        self.online.toggled.connect(credit.setVisible)
+        self.online.toggled.connect(self.map.setHidden)
         self.button(right, 'Open current location in Google Maps', self.street_map)
         self.status = QLabel('Telemetry status: no video opened'); self.status.setWordWrap(True); right.addWidget(self.status)
         right.addWidget(QLabel('GPS alignment: video time of first sample (seconds)'))
         self.offset = QDoubleSpinBox(); self.offset.setRange(-86400,86400); self.offset.setDecimals(3)
         self.offset.valueChanged.connect(self.update_position); right.addWidget(self.offset)
         right.addWidget(QLabel('NMEA alignment starts at 0 by assumption.\nAdjust against the visible stamp if available.'))
-        split.setSizes([880, 370])
+        split.setSizes([210, 680, 360])
         self.player = QMediaPlayer(); self.audio = QAudioOutput(); self.player.setAudioOutput(self.audio)
-        self.player.setVideoOutput(self.video)
+        self.player.setVideoOutput(self.video.item)
+        self.graph = SpeedGraph(self)
+        layout.addWidget(self.graph)
+        self.player.playbackStateChanged.connect(self.sync)
+        self.player.playbackRateChanged.connect(self.rear.setPlaybackRate)
+        self.player.mediaStatusChanged.connect(self.advance)
+        self.sync_timer = QTimer(self)
+        self.sync_timer.timeout.connect(self.sync)
+        self.sync_timer.start(300)
         self.player.positionChanged.connect(self.update_position)
         self.player.durationChanged.connect(self.duration_changed)
         self.player.errorOccurred.connect(lambda *_: self.statusBar().showMessage('Playback error: '+self.player.errorString()))
@@ -184,7 +233,81 @@ class Viewer(QMainWindow):
     def open_video(self):
         path,_ = QFileDialog.getOpenFileName(self,'Open footage','','Video (*.mp4 *.mov *.mkv *.avi);;All files (*)')
         if path: self.load(path)
-    def load(self, path):
+    def scan(self):
+        folder = QFileDialog.getExistingDirectory(self, 'Choose SD card or recording folder')
+        if not folder:
+            return
+        token = self.load_generation
+        self.scan_button.setEnabled(False)
+        self.statusBar().showMessage('Scanning for MP4 recordings…')
+
+        def ready(entries):
+            if token != self.load_generation or self.exporting:
+                return
+            if not entries:
+                self.statusBar().showMessage('No MP4 recordings found')
+                return
+            self.queue = entries
+            self.library.clear()
+            for primary, rear in entries:
+                self.library.addItem(('F + R   ' if rear else '') + primary.name)
+                self.library.item(self.library.count()-1).setToolTip(str(primary))
+            self.library.show()
+            self.select_clip(0)
+        worker = self.job(lambda: recordings(folder), ready)
+        worker.finished.connect(lambda: self.scan_button.setEnabled(True))
+
+    def select_clip(self, index):
+        if self.exporting or not 0 <= index < len(self.queue):
+            return
+        path, rear = self.queue[index]
+        if not path.is_file():
+            self.statusBar().showMessage('Recording unavailable. Check the SD card.')
+            return
+        self.index = index
+        self.library.setCurrentRow(index)
+        self.load(path, rear, True)
+
+    def advance(self, status):
+        if status == QMediaPlayer.EndOfMedia and self.continuous.isChecked() and self.index >= 0:
+            generation = self.load_generation
+            def next_clip():
+                if generation == self.load_generation and self.player.mediaStatus() == QMediaPlayer.EndOfMedia:
+                    self.select_clip(self.index + 1)
+            QTimer.singleShot(0, next_clip)
+
+    def sync(self, *_):
+        if self.back.isHidden() or self.loading or self.rear.mediaStatus() in (
+                QMediaPlayer.NoMedia, QMediaPlayer.LoadingMedia, QMediaPlayer.InvalidMedia):
+            return
+        position = self.player.position()
+        playing = self.player.playbackState() == QMediaPlayer.PlayingState
+        if self.rear.duration() and position >= self.rear.duration():
+            self.rear.pause()
+            return
+        if abs(self.rear.position() - position) > (180 if playing else 0):
+            self.rear.setPosition(position)
+        if playing and self.rear.playbackState() != QMediaPlayer.PlayingState:
+            self.rear.play()
+        elif not playing and self.rear.playbackState() == QMediaPlayer.PlayingState:
+            self.rear.pause()
+
+    def load(self, path, rear=None, queued=False):
+        if self.exporting or not Path(path).is_file():
+            return
+        if not queued:
+            self.index = -1
+            self.queue = []
+            self.library.hide()
+            self.library.clear()
+            self.online.setChecked(False)
+        self.rear.stop()
+        self.rear.setSource(QUrl.fromLocalFile(str(rear)) if rear else QUrl())
+        self.back.setVisible(bool(rear))
+        self.rear_shot.setVisible(bool(rear))
+        for camera in (self.video, self.back):
+            camera.zoom = 1
+            camera.fit()
         if not Path(path).is_file(): return
         self.load_generation += 1
         generation = self.load_generation
@@ -242,6 +365,8 @@ class Viewer(QMainWindow):
         if self.player.playbackState()==QMediaPlayer.PlayingState: self.player.pause()
         else: self.player.play()
     def update_position(self, *_):
+        self.graph.update()
+        self.streets.update()
         position=self.player.position()
         if not self.timeline.isSliderDown(): self.timeline.setValue(position)
         def clock(ms):
@@ -318,7 +443,7 @@ class Viewer(QMainWindow):
     def closeEvent(self,event):
         if self.workers:
             QMessageBox.information(self,'Operation running','Wait for metadata inspection or export to finish before closing.'); event.ignore()
-        else: self.player.stop(); event.accept()
+        else: self.rear.stop(); self.player.stop(); event.accept()
 
 def configure(app):
     font_path = Path('C:/Windows/Fonts/segoeui.ttf')
