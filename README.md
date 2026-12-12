@@ -6,7 +6,7 @@ Play VUEROID footage, follow your route and speed offline, and export MP4 clips.
 
 ## Version 1.3 preview
 
-[Preview releases](https://github.com/Anuragipa/DashcamStudio/releases) • Choose the v1.3 Windows portable ZIP, extract it and run DashcamStudio.exe.
+Version 1.3 is in development. The Windows download below is the stable v1.2 release. To test the preview, follow the source build instructions below.
 
 - Choose **Scan SD / folder** to index MP4 files recursively. Double-click a recording or use Previous and Next. Auto-next advances in filename order with a brief loading pause.
 - Matching names like `20260101_120000_INF_F_N.mp4` and `20260101_120000_INF_R_N.mp4` open together. Ambiguous duplicates stay separate. The upper video controls audio, GPS, trimming and the timeline. The lower video follows its time and rate, correcting drift above 180 ms. Both files must start together. Open footage loads a single file.
